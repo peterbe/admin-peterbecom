@@ -20,3 +20,5 @@ export type QueryResult = {
   meta: QueryMetaResult
   error: string | null
 }
+
+export type PageViewType = "pageview" | "chiveproxy-pageview"

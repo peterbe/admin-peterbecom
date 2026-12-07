@@ -1,10 +1,22 @@
-import { Box, Group, Loader, Paper, SimpleGrid, Text } from "@mantine/core"
+import {
+  Box,
+  Grid,
+  Group,
+  Loader,
+  Paper,
+  SimpleGrid,
+  Text,
+} from "@mantine/core"
+import { ByBotOptions } from "./by-bot-options"
 import { ChartContainer } from "./container"
 import { createdRange } from "./created-range"
 import { Loading } from "./loading"
 import { formatNumber } from "./number-format"
 import { QueriesTookInfo } from "./queries-took-info"
 import classes from "./StatsGrid.module.css"
+import { TypeOptions } from "./type-options"
+import { type ByBotChoices, useByBot } from "./use-by-bot"
+import { usePageviewType } from "./use-pageview-type"
 import { type QueryOptions, useSQLQuery } from "./use-query"
 
 const ID = "pageview-numbers"
@@ -16,11 +28,29 @@ export function PageviewNumbers() {
   )
 }
 
+function byBotClause(byBot: ByBotChoices, isJson = true) {
+  if (byBot === "both") {
+    return "true"
+  }
+  if (isJson) {
+    if (byBot === "bot") {
+      return "(data->'is_bot')::boolean = true"
+    }
+    return "(data->'is_bot')::boolean = false"
+  }
+  if (byBot === "bot") {
+    return "is_bot = true"
+  }
+  return "is_bot = false"
+}
+
 const sqlQueryUnion = (
   days: number,
   back: number,
   days2: number,
   back2: number,
+  type = "pageview",
+  byBot: ByBotChoices = "both",
 ) =>
   `
 SELECT
@@ -29,8 +59,9 @@ SELECT
 FROM
     analytics
 WHERE
-    type='pageview'
+    type='${type}'
     and ${createdRange(days, back)}
+    and ${byBotClause(byBot)}
 UNION
 SELECT
     2 AS sort,
@@ -38,34 +69,51 @@ SELECT
 FROM
     analytics
 WHERE
-    type='pageview'
+    type='${type}'
     and ${createdRange(days2, back2)}
+    and ${byBotClause(byBot)}
 ORDER BY sort
 `.trim()
 
-const sqlQueryRollupUnion = (days = 0, back = 0, days2 = 0, back2 = 0) =>
+const sqlQueryRollupUnion = (
+  days = 0,
+  back = 0,
+  days2 = 0,
+  back2 = 0,
+  type = "pageview",
+  byBot: ByBotChoices = "both",
+) =>
   `
 SELECT
     1 AS sort,
     SUM(count) AS count
 FROM
-    analyticsrollupsdaily
+    ${byBot === "both" ? "analyticsrollupsdaily" : "analyticsrollupsbybotdaily"}
 WHERE
-    type='pageview'
+    type='${type}'
     and ${createdRange(days, back, "day")}
+    and ${byBotClause(byBot, false)}
 UNION
 SELECT
     2 AS sort,
     SUM(count) AS count
 FROM
-    analyticsrollupsdaily
+    ${byBot === "both" ? "analyticsrollupsdaily" : "analyticsrollupsbybotdaily"}
 WHERE
-    type='pageview'
+    type='${type}'
     and ${createdRange(days2, back2, "day")}
+    and ${byBotClause(byBot, false)}
 ORDER BY sort
 `.trim()
 
-const sqlQueryUsersUnion = (days = 0, back = 0, days2 = 0, back2 = 0) =>
+const sqlQueryUsersUnion = (
+  days = 0,
+  back = 0,
+  days2 = 0,
+  back2 = 0,
+  type = "pageview",
+  byBot: ByBotChoices = "both",
+) =>
   `
 SELECT
     1 AS sort,
@@ -73,8 +121,9 @@ SELECT
     COUNT(DISTINCT meta->'uuid') as users
 FROM analytics
 WHERE
-  type='pageview'
+  type='${type}'
   and ${createdRange(days, back)}
+  and ${byBotClause(byBot)}
 UNION
 SELECT
     2 AS sort,
@@ -82,8 +131,9 @@ SELECT
     COUNT(DISTINCT meta->'uuid') as users
 FROM analytics
 WHERE
-  type='pageview'
+  type='${type}'
   and ${createdRange(days2, back2)}
+  and ${byBotClause(byBot)}
 ORDER BY sort
 `.trim()
 
@@ -91,20 +141,31 @@ const useQuery = (sql: string, options?: QueryOptions) =>
   useSQLQuery(sql, { prefix: ID, ...options })
 
 function Inner() {
+  const [type, setType] = usePageviewType(ID)
+  const [byBot, setByBot] = useByBot(ID)
+
   const oldestPageviewCreated = useQuery(`
-    select min(created) from analytics where type='pageview' `)
+    select min(created) from analytics where type='${type}' `)
   const oldestCreated = oldestPageviewCreated.data?.rows[0]?.min || new Date()
   const oldestDays = Math.floor(
     (Date.now() - new Date(oldestCreated).getTime()) / (1000 * 60 * 60 * 24),
   )
 
-  const today = useQuery(sqlQueryUnion(1, 0, 2, 1), { refresh: true })
+  const today = useQuery(sqlQueryUnion(1, 0, 2, 1, type, byBot), {
+    refresh: true,
+  })
 
-  const thisWeek = useQuery(sqlQueryRollupUnion(7 + 1, 1, 14 + 1, 7 + 1))
+  const thisWeek = useQuery(
+    sqlQueryRollupUnion(7 + 1, 1, 14 + 1, 7 + 1, type, byBot),
+  )
 
-  const thisMonth = useQuery(sqlQueryRollupUnion(28 + 1, 1, 28 * 2 + 1, 28 + 1))
+  const thisMonth = useQuery(
+    sqlQueryRollupUnion(28 + 1, 1, 28 * 2 + 1, 28 + 1, type, byBot),
+  )
 
-  const usersToday = useQuery(sqlQueryUsersUnion(1, 0, 2, 1), { refresh: true })
+  const usersToday = useQuery(sqlQueryUsersUnion(1, 0, 2, 1, type, byBot), {
+    refresh: true,
+  })
 
   return (
     <div>
@@ -183,6 +244,15 @@ function Inner() {
           )}
         </SimpleGrid>
       </Box>
+
+      <Grid mb={30}>
+        <Grid.Col span={{ base: 12, md: 6, lg: 4 }}>
+          <TypeOptions value={type} onChange={setType} />
+        </Grid.Col>
+        <Grid.Col span={{ base: 12, md: 6, lg: 4 }}>
+          <ByBotOptions value={byBot} onChange={setByBot} />
+        </Grid.Col>
+      </Grid>
 
       <QueriesTookInfo queries={[today, thisWeek, thisMonth, usersToday]} />
     </div>
